@@ -1,6 +1,6 @@
 # T5: First inbox rows in a minimal grid
 
-**Status:** ready-for-agent
+**Status:** Done — verified on attempt 3 (4/4 backend, 1/1 frontend, 33/33 suite); Q23 mount verified. See `tickets/STATUS.md` §"T5 final verification".
 
 **Goal:** The first full tracer bullet: a user signs in, runs a sync, and sees real cached messages in a read-only grid, with visible progress while the initial sync runs.
 

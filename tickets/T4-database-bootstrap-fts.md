@@ -1,6 +1,6 @@
 # T4: Local mailbox database bootstrap & FTS
 
-**Status:** ready-for-agent
+**Status:** Done — verified; owner accepted the migration ledger and server wiring, smoke tested. See `tickets/STATUS.md` §"T4 final verification".
 
 **Goal:** The app starts with a correctly initialised SQLite cache: WAL mode, the frozen schema applied by migration, and a full-text index that tracks subject and sender edits. This is a prefactor that lets sync write rows without worrying about storage mechanics.
 

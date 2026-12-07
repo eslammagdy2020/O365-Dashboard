@@ -1,6 +1,6 @@
 # T2: Entra sign-in with a persistent session
 
-**Status:** ready-for-agent
+**Status:** Done — verified 5/5 ticket tests, 21/21 full suite. See `tickets/STATUS.md` §"T2 verification".
 
 **Goal:** A user can sign in with their Microsoft account and stay signed in across a backend restart; every other API is gated until then, and the loopback-only request protections are in place.
 

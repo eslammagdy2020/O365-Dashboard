@@ -17,12 +17,18 @@ import { requireAuth } from './auth/requireAuth.js';
 import { createFolderRoutes } from './routes/folderRoutes.js';
 import { createSyncRoutes } from './routes/syncRoutes.js';
 import { createSettingsRoutes } from './routes/settingsRoutes.js';
-import { createMessageRoutes } from './routes/messageRoutes.js';
+import { createConversationRoutes, createMessageRoutes } from './routes/messageRoutes.js';
+import { createRulesRoutes } from './routes/rulesRoutes.js';
+import { createDashboardRoutes } from './routes/dashboardRoutes.js';
+import { createAnalyticsRoutes } from './routes/analyticsRoutes.js';
+import { createVipRoutes } from './routes/vipRoutes.js';
 import { SyncService } from './sync/syncService.js';
 import { SyncScheduler } from './sync/scheduler.js';
 import { acquireGraphToken } from './auth/tokenCache.js';
+import { removeCachedAccount } from './auth/tokenCache.js';
 import { createMailApi } from './graph/mailApi.js';
 import type { MailApi } from './graph/mailApi.js';
+import { createDataRoutes } from './routes/dataRoutes.js';
 
 export function createApp(
   suppliedConfig?: AppConfig,
@@ -31,6 +37,8 @@ export function createApp(
   staticDir?: string,
 ): express.Express {
   const app = express();
+  let runtimeDatabase = suppliedDatabase;
+  let dataRoutes: RequestHandler | undefined;
   let runtime:
     | {
         database: Database;
@@ -45,7 +53,7 @@ export function createApp(
   const getRuntime = () => {
     if (runtime) return runtime;
     const config = suppliedConfig ?? loadConfig();
-    const database = suppliedDatabase ?? openDatabase(resolveDataPaths(config.DATA_DIR));
+    const database = runtimeDatabase ?? openDatabase(resolveDataPaths(config.DATA_DIR));
     let clientPromise: ReturnType<MsalClientProvider> | undefined;
     const clientProvider: MsalClientProvider = () => {
       clientPromise ??= Promise.resolve().then(() =>
@@ -84,7 +92,9 @@ export function createApp(
     return runtime;
   };
 
-  app.locals.initialise = (): void => { getRuntime(); };
+  app.locals.initialise = (): void => {
+    getRuntime();
+  };
   app.locals.shutdown = async (): Promise<void> => {
     if (!runtime) return;
     await runtime.syncScheduler.shutdown();
@@ -223,7 +233,18 @@ export function createApp(
       const current = getRuntime();
       return createSettingsRoutes(current.database, current.syncScheduler)(request, response, next);
     } catch {
-      response.status(500).json({ error: { code: 'internal_error', message: 'Unable to load settings' } });
+      response
+        .status(500)
+        .json({ error: { code: 'internal_error', message: 'Unable to load settings' } });
+    }
+  });
+  app.use('/api/vip', (request, response, next) => {
+    try {
+      return createVipRoutes(getRuntime().database)(request, response, next);
+    } catch {
+      response
+        .status(500)
+        .json({ error: { code: 'internal_error', message: 'Unable to manage VIP entries' } });
     }
   });
   const getMailApi = async (request: Request): Promise<MailApi> => {
@@ -242,6 +263,73 @@ export function createApp(
       response
         .status(500)
         .json({ error: { code: 'internal_error', message: 'Unable to load cached messages' } });
+    }
+  });
+  app.use('/api/conversations', (request, response, next) => {
+    try {
+      return createConversationRoutes(getRuntime().database)(request, response, next);
+    } catch {
+      response.status(500).json({
+        error: { code: 'internal_error', message: 'Unable to dismiss waiting conversation' },
+      });
+    }
+  });
+  app.use('/api/rules', (request, response, next) => {
+    try {
+      return createRulesRoutes(getRuntime().database)(request, response, next);
+    } catch {
+      response
+        .status(500)
+        .json({ error: { code: 'internal_error', message: 'Unable to load rules' } });
+    }
+  });
+  app.use('/api/dashboard', (request, response, next) => {
+    try {
+      return createDashboardRoutes(getRuntime().database)(request, response, next);
+    } catch {
+      response
+        .status(500)
+        .json({ error: { code: 'internal_error', message: 'Unable to load dashboard data' } });
+    }
+  });
+  app.use('/api/analytics', (request, response, next) => {
+    try {
+      return createAnalyticsRoutes(getRuntime().database)(request, response, next);
+    } catch {
+      response
+        .status(500)
+        .json({ error: { code: 'internal_error', message: 'Unable to load analytics data' } });
+    }
+  });
+  app.use('/api/data', (request, response, next) => {
+    try {
+      if (!dataRoutes) {
+        dataRoutes = createDataRoutes({
+          getDatabase: () => getRuntime().database,
+          isSyncRunning: () => getRuntime().syncService.isRunning(),
+          paths: resolveDataPaths((suppliedConfig ?? loadConfig()).DATA_DIR),
+          beforeClose: async () => {
+            const current = getRuntime();
+            await current.syncScheduler.shutdown();
+            await current.syncService.shutdown();
+          },
+          removeAccount: async (homeAccountId) => {
+            const client = await getRuntime().clientProvider();
+            const account = await client.getTokenCache().getAccountByHomeId(homeAccountId);
+            await removeCachedAccount(client, account);
+          },
+          replaceRuntime: (database) => {
+            runtimeDatabase = database;
+            runtime = undefined;
+            getRuntime();
+          },
+        });
+      }
+      return dataRoutes(request, response, next);
+    } catch {
+      response
+        .status(500)
+        .json({ error: { code: 'internal_error', message: 'Unable to manage local data' } });
     }
   });
 

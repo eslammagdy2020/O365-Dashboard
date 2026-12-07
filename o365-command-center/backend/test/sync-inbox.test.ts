@@ -305,9 +305,12 @@ describe('sync inbox HTTP flow', () => {
         subject: 'Subject second-page',
         fromName: 'Sender',
         fromAddress: 'sender@example.invalid',
-        baseScore: null,
-        score: null,
-        tier: null,
+        // P4 (spec §9): changed messages are rescored at the end of each sync cycle,
+        // so rows are no longer left unscored after a sync. unread +10, >48 h +15.
+        // P6: the read path now derives the tier from the effective score (25 → low).
+        baseScore: 25,
+        score: 25,
+        tier: 'low',
       }),
     );
   });

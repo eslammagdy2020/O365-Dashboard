@@ -1,6 +1,6 @@
 # T0: Freeze contracts & safety invariants
 
-**Status:** frozen — owner-owned, NOT dispatched (orchestrator.md hard rule 2)
+**Status:** confirmed frozen by owner — not dispatched (orchestrator.md hard rule 2). See `tickets/STATUS.md`.
 
 **Goal:** Fix the shared vocabulary and the safety invariants that every later worker reads before writing code. This is the "make the change easy" step: schema, type shapes and response shapes are frozen here so no implementation ticket has to invent them, and no worker ever edits schema or migrations.
 

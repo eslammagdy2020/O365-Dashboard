@@ -1,6 +1,6 @@
 # T6: Restart, resume & recovery
 
-**Status:** ready-for-agent
+**Status:** Done — verified 4/4 ticket, 37/37 suite; startup/shutdown wired via integration lane. See `tickets/STATUS.md` §"T6 final verification".
 
 **Goal:** A failed or interrupted sync never loses progress and never needs a database reset: the cached account is reused silently, an interrupted run resumes from its saved link, and an invalid delta token triggers a safe full resync.
 

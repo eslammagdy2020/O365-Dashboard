@@ -76,6 +76,14 @@ export class MailApi {
       .then((message) => message.body);
   }
 
+  getConversationMessages(conversationId: string): Promise<GraphMessage[]> {
+    const escapedId = conversationId.replaceAll("'", "''");
+    const filter = encodeURIComponent(`conversationId eq '${escapedId}'`);
+    return this.paged<GraphMessage>(
+      `/me/messages?$select=id,conversationId,subject,from,sender,toRecipients,ccRecipients,receivedDateTime,sentDateTime,isDraft&$filter=${filter}&$top=100`,
+    );
+  }
+
   batch(requests: BatchRequest[]): Promise<BatchItemResult[]> {
     return executeBatch(this.client, requests);
   }

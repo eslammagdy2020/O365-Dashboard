@@ -1,6 +1,6 @@
 # T9: 50k performance & resilience verification
 
-**Status:** ready-for-agent
+**Status:** Done — verified (perf p95 ~11 ms, 4/4 resilience, 54/54 suite). See `tickets/STATUS.md` §"T9 final verification".
 
 **Goal:** Prove the read-only cache meets its speed target at scale and that every sync failure mode is recoverable, before the final integration test is dispatched.
 

@@ -1,0 +1,5 @@
+# Local-only documents containing real personal data (VIP mailbox addresses).
+# Kept on disk for the owner's reference; never committed or pushed.
+# See tickets/STATUS.md (7 Dec 2026 entries) and QUESTIONS.md Q8/A8.
+tickets/PHASE-3-5-PLAN.md
+tickets/QUESTIONS.md

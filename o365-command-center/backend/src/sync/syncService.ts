@@ -5,6 +5,7 @@ import { GraphError } from '../graph/graphClient.js';
 import { abortAllGraphRequests } from '../graph/graphClient.js';
 import { createMailApi } from '../graph/mailApi.js';
 import type { GraphDeltaResponse, WellKnownFolderName } from '../graph/types.js';
+import { rescoreMessages } from '../db/repositories/scoringRepository.js';
 import {
   applyDeltaPage,
   clearPendingRemovedMessages,
@@ -43,6 +44,7 @@ export class SyncService {
   constructor(
     private readonly database: Database.Database,
     private readonly getClient: MsalClientProvider,
+    private readonly clock: () => Date = () => new Date(),
   ) {
     const persistedError = this.database
       .prepare('SELECT error FROM sync_state WHERE error IS NOT NULL ORDER BY rowid DESC LIMIT 1')
@@ -66,7 +68,8 @@ export class SyncService {
     let warnings: string[] = [];
     try {
       const parsed: unknown = storedWarnings ? JSON.parse(storedWarnings.value_json) : [];
-      if (Array.isArray(parsed)) warnings = parsed.filter((item): item is string => typeof item === 'string');
+      if (Array.isArray(parsed))
+        warnings = parsed.filter((item): item is string => typeof item === 'string');
     } catch {
       warnings = ['Sync warnings could not be read'];
     }
@@ -89,6 +92,10 @@ export class SyncService {
 
   setNextRunAt(nextRunAt: Date | null): void {
     this.nextRunAt = nextRunAt?.toISOString() ?? null;
+  }
+
+  isRunning(): boolean {
+    return this.running;
   }
 
   start(homeAccountId: string): void {
@@ -115,15 +122,18 @@ export class SyncService {
     let failedFolderId: string | undefined;
     let failedFolderName = 'Inbox';
     let activeFullResync = false;
+    const changedMessageIds = new Set<string>();
+    let userAddresses: string[] = [];
     try {
       const settings = readSyncSettings(this.database);
       const client = await this.getClient();
       await acquireGraphToken(client, homeAccountId);
       const mailApi = createMailApi(client, homeAccountId);
       const me = await mailApi.getMe();
-      const userAddresses = [me.mail, me.userPrincipalName]
+      userAddresses = [me.mail, me.userPrincipalName]
         .filter((address): address is string => typeof address === 'string' && address.length > 0)
         .map((address) => address.toLowerCase());
+      this.persistMailboxDomain(me.mail, me.userPrincipalName);
 
       this.phase = 'checking_folders';
       let archiveExists = false;
@@ -143,21 +153,27 @@ export class SyncService {
 
       const folders = [] as Array<{ id: string; name: string; wellKnown: WellKnownFolderName }>;
       const selectedFolders = new Set(settings.folders);
-      for (const required of ['inbox', 'sentitems', 'archive'] as const) selectedFolders.add(required);
+      for (const required of ['inbox', 'sentitems', 'archive'] as const)
+        selectedFolders.add(required);
       for (const wellKnown of syncFolderNames({ ...settings, folders: [...selectedFolders] })) {
         if (wellKnown === 'archive' && !archiveExists) continue;
         failedFolderName = folderLabels[wellKnown];
         let graphFolder: Awaited<ReturnType<typeof mailApi.getWellKnownFolder>>;
         try {
-          graphFolder = wellKnown === 'archive'
-            ? archiveFolder ?? await mailApi.getWellKnownFolder('archive')
-            : await mailApi.getWellKnownFolder(wellKnown);
+          graphFolder =
+            wellKnown === 'archive'
+              ? (archiveFolder ?? (await mailApi.getWellKnownFolder('archive')))
+              : await mailApi.getWellKnownFolder(wellKnown);
         } catch (error) {
           if (wellKnown === 'inbox') throw error;
           this.addPersistentWarning(`${folderLabels[wellKnown]} folder could not be loaded`);
           continue;
         }
-        this.upsertFolder(graphFolder.id, graphFolder.displayName ?? folderLabels[wellKnown], wellKnown);
+        this.upsertFolder(
+          graphFolder.id,
+          graphFolder.displayName ?? folderLabels[wellKnown],
+          wellKnown,
+        );
         folders.push({
           id: graphFolder.id,
           name: graphFolder.displayName ?? folderLabels[wellKnown],
@@ -184,20 +200,39 @@ export class SyncService {
           isWindowIncrease(settings.syncWindowDays, state?.window_days ?? null);
         activeFullResync = fullResync;
 
-        if (fullResync && !hasFullResyncMarker) this.beginFullResync(current.id, settings.syncWindowDays);
+        if (fullResync && !hasFullResyncMarker)
+          this.beginFullResync(current.id, settings.syncWindowDays);
 
         this.phase = fullResync ? 'resyncing' : 'syncing';
         const continueAt = fullResync
-          ? hasFullResyncMarker ? state?.resume_link ?? null : null
-          : state?.resume_link ?? state?.delta_link ?? null;
+          ? hasFullResyncMarker
+            ? (state?.resume_link ?? null)
+            : null
+          : (state?.resume_link ?? state?.delta_link ?? null);
         try {
-          await this.syncPages(mailApi, current.id, continueAt, userAddresses, fullResync, settings.syncWindowDays);
+          await this.syncPages(
+            mailApi,
+            current.id,
+            continueAt,
+            userAddresses,
+            fullResync,
+            settings.syncWindowDays,
+            changedMessageIds,
+          );
         } catch (error) {
           if (!isInvalidDeltaToken(error) || fullResync) throw error;
           activeFullResync = true;
           this.beginFullResync(current.id, settings.syncWindowDays);
           this.phase = 'resyncing';
-          await this.syncPages(mailApi, current.id, null, userAddresses, true, settings.syncWindowDays);
+          await this.syncPages(
+            mailApi,
+            current.id,
+            null,
+            userAddresses,
+            true,
+            settings.syncWindowDays,
+            changedMessageIds,
+          );
         }
         this.database
           .prepare("UPDATE sync_state SET status = 'idle', error = NULL WHERE folder_id = ?")
@@ -211,18 +246,76 @@ export class SyncService {
       this.phase = 'error';
       this.lastError = errorMessage(error, needsLogin, failedFolderName);
       if (failedFolderId) {
-        this.persistFailure(failedFolderId, activeFullResync ? `${RESYNC_ERROR_PREFIX}${this.lastError}` : this.lastError, needsLogin ? 'login_required' : 'error');
+        this.persistFailure(
+          failedFolderId,
+          activeFullResync ? `${RESYNC_ERROR_PREFIX}${this.lastError}` : this.lastError,
+          needsLogin ? 'login_required' : 'error',
+        );
       } else {
         const knownFolder = this.database
           .prepare('SELECT id FROM folders WHERE well_known = ? LIMIT 1')
           .get('inbox') as { id: string } | undefined;
-        if (knownFolder) this.persistFailure(knownFolder.id, this.lastError, needsLogin ? 'login_required' : 'error');
+        if (knownFolder)
+          this.persistFailure(
+            knownFolder.id,
+            this.lastError,
+            needsLogin ? 'login_required' : 'error',
+          );
         else this.addPersistentWarning(this.lastError);
       }
     } finally {
       clearPendingRemovedMessages(this.database);
       if (this.phase === 'error') this.folder = failedFolderName;
+      if (changedMessageIds.size > 0) {
+        try {
+          rescoreMessages(this.database, [...changedMessageIds], {
+            now: this.clock(),
+            userAddresses,
+          });
+        } catch {
+          this.addPersistentWarning(
+            'Changed messages could not be rescored; a later full rescore will repair them',
+          );
+        }
+      }
     }
+  }
+
+  private persistMailboxDomain(
+    mail: string | null | undefined,
+    userPrincipalName: string | null | undefined,
+  ): void {
+    const domainFor = (address: string | null | undefined): string | undefined => {
+      if (typeof address !== 'string') return undefined;
+      const trimmed = address.trim();
+      const at = trimmed.lastIndexOf('@');
+      if (at <= 0 || at === trimmed.length - 1 || /\s/.test(trimmed)) return undefined;
+      const domain = trimmed.slice(at + 1).toLowerCase();
+      if (
+        domain.length > 253 ||
+        !domain
+          .split('.')
+          .every(
+            (label) =>
+              label.length > 0 &&
+              label.length <= 63 &&
+              /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label),
+          )
+      )
+        return undefined;
+      return domain;
+    };
+    const domain = domainFor(mail) ?? domainFor(userPrincipalName);
+    if (!domain) {
+      this.database.prepare('DELETE FROM settings WHERE key = ?').run('mailbox_domain');
+      return;
+    }
+    this.database
+      .prepare(
+        `INSERT INTO settings (key, value_json) VALUES (?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`,
+      )
+      .run('mailbox_domain', JSON.stringify(domain));
   }
 
   private upsertFolder(id: string, displayName: string, wellKnown: WellKnownFolderName): void {
@@ -241,13 +334,15 @@ export class SyncService {
     let warnings: string[] = [];
     try {
       const value: unknown = warningsRow ? JSON.parse(warningsRow.value_json) : [];
-      if (Array.isArray(value)) warnings = value.filter((item): item is string => typeof item === 'string');
+      if (Array.isArray(value))
+        warnings = value.filter((item): item is string => typeof item === 'string');
     } catch {
       warnings = [];
     }
-    warnings = warnings.filter((warning) =>
-      warning !== 'Archive folder is not available; Archive is not being synced' &&
-      warning !== 'Archive folder availability could not be checked',
+    warnings = warnings.filter(
+      (warning) =>
+        warning !== 'Archive folder is not available; Archive is not being synced' &&
+        warning !== 'Archive folder availability could not be checked',
     );
     if (!exists) warnings.push('Archive folder is not available; Archive is not being synced');
     this.database
@@ -259,21 +354,24 @@ export class SyncService {
   }
 
   private addPersistentWarning(warning: string): void {
-    const row = this.database.prepare('SELECT value_json FROM settings WHERE key = ?').get('syncWarnings') as
-      | { value_json: string }
-      | undefined;
+    const row = this.database
+      .prepare('SELECT value_json FROM settings WHERE key = ?')
+      .get('syncWarnings') as { value_json: string } | undefined;
     let warnings: string[] = [];
     try {
       const value: unknown = row ? JSON.parse(row.value_json) : [];
-      if (Array.isArray(value)) warnings = value.filter((item): item is string => typeof item === 'string');
+      if (Array.isArray(value))
+        warnings = value.filter((item): item is string => typeof item === 'string');
     } catch {
       warnings = [];
     }
     if (!warnings.includes(warning)) warnings.push(warning);
-    this.database.prepare(
-      `INSERT INTO settings (key, value_json) VALUES (?, ?)
+    this.database
+      .prepare(
+        `INSERT INTO settings (key, value_json) VALUES (?, ?)
        ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json`,
-    ).run('syncWarnings', JSON.stringify(warnings));
+      )
+      .run('syncWarnings', JSON.stringify(warnings));
   }
 
   private beginFullResync(folderId: string, windowDays: number): void {
@@ -299,8 +397,10 @@ export class SyncService {
     userAddresses: string[],
     fullResync: boolean,
     windowDays: number,
+    changedMessageIds: Set<string>,
   ): Promise<void> {
     for await (const page of mailApi.messagesDeltaPages(folderId, continueAt)) {
+      for (const message of page.value) changedMessageIds.add(message.id);
       this.applyPage(folderId, page, userAddresses, fullResync, windowDays);
     }
   }
@@ -327,7 +427,9 @@ export class SyncService {
     const cached = this.database
       .prepare('SELECT COUNT(*) AS count FROM messages WHERE folder_id = ?')
       .get(folderId) as { count: number };
-    const totalCached = this.database.prepare('SELECT COUNT(*) AS count FROM messages').get() as { count: number };
+    const totalCached = this.database.prepare('SELECT COUNT(*) AS count FROM messages').get() as {
+      count: number;
+    };
     this.counts = {
       ...this.counts,
       [folderId]: cached.count,
@@ -336,11 +438,15 @@ export class SyncService {
     };
   }
 
-  private persistFailure(folderId: string, error: string, status: 'error' | 'login_required'): void {
+  private persistFailure(
+    folderId: string,
+    error: string,
+    status: 'error' | 'login_required',
+  ): void {
     const settings = readSyncSettings(this.database);
-      this.database
-        .prepare(
-          `INSERT INTO sync_state (folder_id, window_days, status, error)
+    this.database
+      .prepare(
+        `INSERT INTO sync_state (folder_id, window_days, status, error)
          VALUES (?, ?, ?, ?)
          ON CONFLICT(folder_id) DO UPDATE SET status = excluded.status, error = excluded.error`,
       )
@@ -349,12 +455,19 @@ export class SyncService {
 }
 
 function isInvalidDeltaToken(error: unknown): boolean {
-  return error instanceof GraphError && error.status === 410 && ['syncStateNotFound', 'resyncRequired'].includes(error.code);
+  return (
+    error instanceof GraphError &&
+    error.status === 410 &&
+    ['syncStateNotFound', 'resyncRequired'].includes(error.code)
+  );
 }
 
 function isLoginRequired(error: unknown): boolean {
-  return (error instanceof GraphError && error.status === 401) ||
-    (error instanceof Error && /interaction_required|invalid_grant|login_required/i.test(error.message));
+  return (
+    (error instanceof GraphError && error.status === 401) ||
+    (error instanceof Error &&
+      /interaction_required|invalid_grant|login_required/i.test(error.message))
+  );
 }
 
 function errorMessage(error: unknown, needsLogin: boolean, folder: string): string {

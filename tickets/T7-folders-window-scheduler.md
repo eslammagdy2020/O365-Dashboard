@@ -1,6 +1,6 @@
 # T7: All in-scope folders, window changes & scheduled sync
 
-**Status:** ready-for-agent
+**Status:** Done — verified on attempt 2 (5/5 ticket, 49/49 suite), two documented deviations. See `tickets/STATUS.md` §"T7 final verification".
 
 **Goal:** Sync covers every folder Milestone 1 needs, stays current on its own, and handles configuration changes without losing the cache.
 

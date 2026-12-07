@@ -1,6 +1,6 @@
 # T1: Scaffold, config & health
 
-**Status:** ready-for-agent
+**Status:** Done — verified, owner approved extra files + T0 amendment. See `tickets/STATUS.md` §"T1 final verification".
 
 **Goal:** Get a runnable, testable skeleton: both apps start on loopback with strict TypeScript, config is validated at startup, all file paths derive from one `DATA_DIR`, and a health endpoint answers. This is the first rung of the dependency ladder; nothing else can start until it lands.
 

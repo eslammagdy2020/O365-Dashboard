@@ -1,6 +1,6 @@
 # T8: Browse, search & read safely
 
-**Status:** ready-for-agent
+**Status:** Done — verified 5/5 + 2/2 ticket, 44/44 suite; detail wired via integration lane. See `tickets/STATUS.md` §"T8 final verification".
 
 **Goal:** Turn the minimal grid into a pleasant, safe read-only inbox: filters, server-side paging and sort, fast escaping-safe search, and a detail drawer that renders remote HTML without letting it script the app.
 

@@ -1,6 +1,6 @@
 # T3: Resilient Graph read client & folders API
 
-**Status:** ready-for-agent
+**Status:** Done — verified on attempt 2; one-off API extension accepted (Q21). See `tickets/STATUS.md` §"T3 final verification".
 
 **Goal:** One dependable read path into Microsoft Graph, with throttling, token refresh, timeouts and batch accounting handled once, plus a working `GET /api/folders` that proves the path end to end. This is a prefactor: sync and the detail drawer both ride on it.
 

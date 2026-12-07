@@ -1,6 +1,6 @@
 # T10: Restart/resume integration test
 
-**Status:** ready-for-agent — dispatch only after T9 is Done (orchestrator.md "Finish").
+**Status:** Done — verified 1/1 integration test, 55/55 suite; Milestone 1 complete. See `tickets/STATUS.md` §"T10 final verification".
 
 **Goal:** One end-to-end test that proves the whole Milestone 1 chain survives a real interruption: sign in, start an initial sync, kill the process mid-sync, restart, resume, and end with a complete and consistent grid.
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiService } from '../services/ApiService.js';
 import type { SyncStatus } from '../services/ApiService.js';
+import { Link } from 'react-router';
 
 export default function Navbar() {
   const [status, setStatus] = useState<SyncStatus | null>(null);
@@ -38,6 +39,12 @@ export default function Navbar() {
   return (
     <header className="navbar">
       <div className="brand">O365 Command Center</div>
+      <nav className="main-navigation" aria-label="Main navigation">
+        <Link to="/">Home</Link>
+        <Link to="/priority">Priority Inbox</Link>
+        <Link to="/analytics">Analytics</Link>
+        <Link to="/settings">Settings</Link>
+      </nav>
       <div className="navbar-actions">
         <span
           className={`sync-chip ${status?.phase === 'error' || error ? 'sync-error' : ''}`}

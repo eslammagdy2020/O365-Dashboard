@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('@ag-grid-community/react', () => ({
   AgGridReact: (props: {
     columnDefs: Array<{ field?: string; headerName?: string }>;
-    onGridReady: (event: { api: { setGridOption: (key: string, value: unknown) => void } }) => void;
+    onGridReady: (event: {
+      api: {
+        setGridOption: (key: string, value: unknown) => void;
+        sizeColumnsToFit: () => void;
+        redrawRows: () => void;
+      };
+    }) => void;
   }) => {
     const TestGrid = () => {
       const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
@@ -24,6 +30,8 @@ vi.mock('@ag-grid-community/react', () => ({
           | undefined;
         props.onGridReady({
           api: {
+            sizeColumnsToFit: () => undefined,
+            redrawRows: () => undefined,
             setGridOption: (_key, value) => {
               datasource = value as typeof datasource;
             },
